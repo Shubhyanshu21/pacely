@@ -110,6 +110,7 @@ const q = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== u
 export const api = {
   register: async (name, email, password) => saveSession(await call("/auth/register", { method: "POST", body: { name, email, password } })),
   login: async (email, password) => saveSession(await call("/auth/login", { method: "POST", body: { email, password } })),
+  authConfig: () => call("/auth/config"),
   google: async (credential) => saveSession(await call("/auth/google", { method: "POST", body: { credential } })),
   logout: clearSession,
   me: () => call("/auth/me"),

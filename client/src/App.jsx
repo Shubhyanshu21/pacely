@@ -33,11 +33,40 @@ const TITLES = {
 };
 const PUBLIC_TABS = new Set(["home", "auth", "privacy", "terms"]);
 
+// URL <-> tab mapping so browser Back / Forward and page refreshes stay inside Pacely.
+const PATH_BY_TAB = {
+  home: "/",
+  today: "/today",
+  mat: "/materials",
+  ask: "/ask",
+  cards: "/flashcards",
+  quiz: "/quiz",
+  cal: "/calendar",
+  billing: "/billing",
+  settings: "/settings",
+  privacy: "/privacy",
+  terms: "/terms",
+};
+const TAB_BY_PATH = Object.fromEntries(Object.entries(PATH_BY_TAB).map(([k, v]) => [v, k]));
+
+function readRoute(pathname = window.location.pathname) {
+  const p = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  if (p === "/login" || p === "/signin") return { tab: "auth", mode: "in" };
+  if (p === "/signup" || p === "/register") return { tab: "auth", mode: "up" };
+  return { tab: TAB_BY_PATH[p] || "home", mode: null };
+}
+
+function pathFor(tab, mode) {
+  if (tab === "auth") return mode === "up" ? "/signup" : "/login";
+  return PATH_BY_TAB[tab] || "/";
+}
+
 export default function App() {
+  const initial = readRoute();
   const [user, setUser] = useState(null);
   const [billing, setBilling] = useState(null);
-  const [tab, setTab] = useState("home");
-  const [mode, setMode] = useState("in");
+  const [tab, setTab] = useState(initial.tab);
+  const [mode, setMode] = useState(initial.mode || "in");
   const [booting, setBooting] = useState(hasToken());
   const [bootErr, setBootErr] = useState("");
   const [theme, setTheme] = useState(() => {
@@ -57,6 +86,17 @@ export default function App() {
   };
   const isDark = theme ? theme === "dark" : (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
 
+  const navigate = (targetTab, targetMode, { replace = false } = {}) => {
+    const nextMode = targetMode || mode;
+    if (targetMode) setMode(targetMode);
+    setTab(targetTab);
+    const nextPath = pathFor(targetTab, nextMode);
+    if (window.location.pathname !== nextPath) {
+      window.history[replace ? "replaceState" : "pushState"]({ tab: targetTab, mode: nextMode }, "", nextPath);
+    }
+    window.scrollTo(0, 0);
+  };
+
   const loadMe = () => {
     setBootErr("");
     setBooting(true);
@@ -65,26 +105,85 @@ export default function App() {
         setUser(d.user);
         setBilling(d.user.billing || null);
         const params = new URLSearchParams(window.location.search);
-        setTab(params.get("billing") ? "billing" : "today");
+        const r = readRoute();
+        if (params.get("billing")) {
+          navigate("billing", null, { replace: true });
+        } else if (r.tab === "auth" || r.tab === "home") {
+          navigate("today", null, { replace: true });
+        } else {
+          setTab(r.tab);
+        }
       })
-      .catch((e) => { if (e.status !== 401) setBootErr(e.message || "Can't reach the server."); })
+      .catch((e) => {
+        if (e.status !== 401) setBootErr(e.message || "Can't reach the server.");
+        else {
+          const r = readRoute();
+          if (!PUBLIC_TABS.has(r.tab)) navigate("auth", "in", { replace: true });
+        }
+      })
       .finally(() => setBooting(false));
   };
 
   useEffect(() => {
-    if (hasToken()) loadMe();
-    const out = () => { setUser(null); setBilling(null); setBootErr(""); setTab("home"); };
+    if (hasToken()) {
+      loadMe();
+    } else {
+      const r = readRoute();
+      if (!PUBLIC_TABS.has(r.tab)) navigate("auth", "in", { replace: true });
+      else window.history.replaceState({ tab: r.tab, mode: r.mode || "in" }, "", window.location.pathname + window.location.search);
+    }
+
+    const onPop = () => {
+      const r = readRoute();
+      if (r.mode) setMode(r.mode);
+      if (!PUBLIC_TABS.has(r.tab) && !hasToken()) {
+        setTab("auth");
+        setMode("in");
+      } else {
+        setTab(r.tab);
+      }
+      window.scrollTo(0, 0);
+    };
+    const out = () => {
+      setUser(null);
+      setBilling(null);
+      setBootErr("");
+      navigate("home", null, { replace: true });
+    };
+    window.addEventListener("popstate", onPop);
     window.addEventListener("pacely:logout", out);
-    return () => window.removeEventListener("pacely:logout", out);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("pacely:logout", out);
+    };
   }, []);
 
   const go = (t, m) => {
-    if (m) setMode(m);
-    setTab(!PUBLIC_TABS.has(t) && !user ? "auth" : t);
-    window.scrollTo(0, 0);
+    const nextMode = m || mode;
+    if (!PUBLIC_TABS.has(t) && !user) {
+      navigate("auth", nextMode);
+      return;
+    }
+    navigate(t, m);
   };
-  const signedIn = (u) => { setUser(u); setBilling(u.billing || null); setTab("today"); window.scrollTo(0, 0); };
-  const logout = () => { api.logout(); setUser(null); setBilling(null); setTab("home"); };
+  const changeAuthMode = (m) => {
+    navigate("auth", m, { replace: true });
+  };
+  const signedIn = (u) => {
+    setUser(u);
+    setBilling(u.billing || null);
+    navigate("today", null, { replace: false });
+  };
+  const logout = () => {
+    api.logout();
+    setUser(null);
+    setBilling(null);
+    navigate("home");
+  };
+  const backFromLegal = () => {
+    if (window.history.length > 1) window.history.back();
+    else go(user ? "today" : "home");
+  };
 
   if (booting) return null;
   const head = TITLES[tab];
@@ -113,9 +212,9 @@ export default function App() {
         {bootErr && <div className="card row" role="alert" style={{ justifyContent: "space-between", marginBottom: 16 }}><span className="late">{bootErr}</span><button className="gh" onClick={loadMe}>Retry</button></div>}
         {head && <div className="ph"><h1>{head[0]}</h1><p>{head[1]}</p></div>}
         {tab === "home" && <Home go={go} />}
-        {tab === "auth" && <Auth mode={mode} setMode={setMode} onAuth={signedIn} />}
-        {tab === "privacy" && <Legal kind="privacy" onBack={() => go(user ? "today" : "home")} />}
-        {tab === "terms" && <Legal kind="terms" onBack={() => go(user ? "today" : "home")} />}
+        {tab === "auth" && <Auth mode={mode} setMode={changeAuthMode} onAuth={signedIn} />}
+        {tab === "privacy" && <Legal kind="privacy" onBack={backFromLegal} />}
+        {tab === "terms" && <Legal kind="terms" onBack={backFromLegal} />}
         {user && tab === "today" && <Today user={user} go={go} />}
         {user && tab === "mat" && <Materials />}
         {user && tab === "ask" && <Ask billing={b} onBillingChange={setBilling} go={go} />}

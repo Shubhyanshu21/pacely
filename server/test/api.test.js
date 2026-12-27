@@ -17,6 +17,10 @@ test("register rejects short passwords", async () => {
 });
 test("unknown routes return 404", async () => { assert.strictEqual((await fetch(base + "/api/nope")).status, 404); });
 test("google sign-in reports when it is not configured", async () => {
+  const cfg = await fetch(base + "/api/auth/config");
+  assert.strictEqual(cfg.status, 200);
+  const cfgBody = await cfg.json();
+  assert.strictEqual(typeof cfgBody.googleClientId, "string");
   const r = await fetch(base + "/api/auth/google", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ credential: "x" }) });
   assert.strictEqual(r.status, 501);
 });

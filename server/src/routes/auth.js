@@ -41,6 +41,11 @@ router.post("/login", wrap(async (req, res) => {
 }));
 
 
+// Public client configuration (runtime env so Docker/Render don't need a rebuild when adding Google Sign-In).
+router.get("/config", (req, res) => {
+  res.json({ googleClientId: process.env.GOOGLE_CLIENT_ID || "" });
+});
+
 // Google sign-in: the front end sends the ID token (credential) from Google Identity Services.
 // The server verifies it with Google, so a client can never claim to be someone else.
 let gclient = null;
