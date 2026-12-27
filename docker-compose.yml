@@ -1,0 +1,41 @@
+# Runs the whole product with one command: docker compose up --build
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes: [mongo_data:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+  app:
+    build:
+      context: .
+      args: { GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}" }
+    restart: unless-stopped
+    ports: ["4000:4000"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/pacely
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in your .env file}
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:4000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-${ANTHROPIC_MODEL:-claude-sonnet-5-5}}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      TRIAL_DAYS: ${TRIAL_DAYS:-15}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_ID: ${STRIPE_PRICE_ID:-}
+      ALLOW_DEMO_BILLING: ${ALLOW_DEMO_BILLING:-true}
+      TRIAL_ASK_RPM: ${TRIAL_ASK_RPM:-10}
+      TRIAL_ASK_DAILY: ${TRIAL_ASK_DAILY:-25}
+      PRO_ASK_RPM: ${PRO_ASK_RPM:-30}
+      PRO_ASK_DAILY: ${PRO_ASK_DAILY:-300}
+volumes:
+  mongo_data:
