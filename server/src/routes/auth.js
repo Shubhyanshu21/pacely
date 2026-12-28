@@ -61,10 +61,30 @@ router.post("/google", wrap(async (req, res) => {
     return res.status(401).json({ error: "Google sign-in failed. Please try again." });
   }
   if (!p.email || !p.email_verified) return res.status(401).json({ error: "Your Google email is not verified" });
-  const email = p.email.toLowerCase();
+  const email = p.email.trim().toLowerCase();
   let user = await User.findOne({ $or: [{ googleId: p.sub }, { email }] });
-  if (!user) user = await User.create({ name: p.name || email.split("@")[0], email, googleId: p.sub, plan: "trial", trialEndsAt: new Date(Date.now() + TRIAL_DAYS * DAY_MS) });
-  else if (!user.googleId) { user.googleId = p.sub; await user.save(); } // links an existing email account
+  try {
+    if (!user) {
+      user = await User.create({
+        name: (p.name || email.split("@")[0]).trim().slice(0, 80),
+        email,
+        googleId: p.sub,
+        plan: "trial",
+        trialEndsAt: new Date(Date.now() + TRIAL_DAYS * DAY_MS),
+      });
+    } else if (!user.googleId) {
+      user.googleId = p.sub;
+      await user.save(); // links an existing email account
+    }
+  } catch (err) {
+    // Handle concurrent double-callback / duplicate-key race cleanly by re-fetching the existing user.
+    if (err && err.code === 11000) {
+      user = await User.findOne({ $or: [{ googleId: p.sub }, { email }] });
+      if (!user) return res.status(409).json({ error: "An account conflict occurred. Please sign in with email or try again." });
+    } else {
+      throw err;
+    }
+  }
   res.json({ token: sign(user), user: pub(user) });
 }));
 

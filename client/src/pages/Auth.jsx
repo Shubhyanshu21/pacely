@@ -27,6 +27,7 @@ export default function Auth({ mode, setMode, onAuth }) {
   });
   const gref = useRef(null);
   const initedFor = useRef("");
+  const googleBusy = useRef(false);
   const onAuthRef = useRef(onAuth);
   onAuthRef.current = onAuth;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -69,11 +70,13 @@ export default function Auth({ mode, setMode, onAuth }) {
           client_id: googleId,
           ux_mode: "popup",
           callback: async ({ credential }) => {
+            if (googleBusy.current) return;
+            googleBusy.current = true;
             setErr("");
             setBusy(true);
             try { onAuthRef.current(await api.google(credential)); }
             catch (e) { setErr(e.message); }
-            finally { setBusy(false); }
+            finally { setBusy(false); googleBusy.current = false; }
           },
         });
         initedFor.current = googleId;
