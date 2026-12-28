@@ -26,9 +26,8 @@ export async function extractPdfPages(file) {
   ]);
   pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buf) });
-  let doc;
   try {
-    doc = await loadingTask.promise;
+    const doc = await loadingTask.promise;
     const pages = [];
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i);
@@ -40,6 +39,8 @@ export async function extractPdfPages(file) {
     if (e && e.message === "File does not appear to be a valid PDF") throw e;
     throw new Error("Could not read this PDF file");
   } finally {
-    if (doc) await doc.destroy().catch(() => {});
+    if (typeof loadingTask?.destroy === "function") {
+      await loadingTask.destroy().catch(() => {});
+    }
   }
 }
