@@ -14,7 +14,10 @@ module.exports = async function connectDB() {
   if (!cachedPromise) {
     mongoose.set("strictQuery", true);
     cachedPromise = mongoose
-      .connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 })
+      .connect(process.env.MONGODB_URI, {
+        dbName: process.env.MONGODB_DB_NAME || "pacely",
+        serverSelectionTimeoutMS: 10000,
+      })
       .then((m) => {
         console.log("MongoDB connected");
         return m.connection;
