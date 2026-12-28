@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { COLORS } from "../util";
 
+const MAX_DIRECT_UPLOAD_BYTES = 3.5 * 1024 * 1024;
+const MAX_TEXT_CHARS = 500000;
+const MAX_JSON_BYTES = 900 * 1024;
+
 export default function Materials() {
   const [subs, setSubs] = useState([]);
   const [docs, setDocs] = useState([]);
@@ -10,6 +14,7 @@ export default function Materials() {
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(null); // { id, name, color }
   const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [ns, setNs] = useState("");
   const [sid, setSid] = useState("");
@@ -24,7 +29,41 @@ export default function Materials() {
     } catch (e) { setErr(e.message); }
   };
   useEffect(() => { load(); }, []);
-  const act = async (fn) => { setBusy(true); setErr(""); try { await fn(); await load(); } catch (e) { setErr(e.message); } setBusy(false); };
+  const act = async (fn) => { setBusy(true); setErr(""); setNote(""); try { await fn(); await load(); } catch (e) { setErr(e.message); } setNote(""); setBusy(false); };
+
+  const uploadViaBrowser = async (f, ext) => {
+    if (ext === "pdf") {
+      setNote("Large PDF detected — extracting text in your browser…");
+      const { extractPdfPages } = await import("../pdfExtract");
+      const pages = await extractPdfPages(f);
+      const totalChars = pages.reduce((n, p) => n + p.length, 0);
+      if (totalChars > MAX_TEXT_CHARS || new Blob([JSON.stringify({ pages })]).size > MAX_JSON_BYTES) {
+        throw new Error("Extracted text is too long (max ~500,000 characters). Try splitting the PDF into smaller chapters.");
+      }
+      await api.addPages(sid, f.name, f.size, pages);
+    } else if (ext === "txt" || ext === "md") {
+      const content = await f.text();
+      if (content.length > MAX_TEXT_CHARS || new Blob([JSON.stringify({ text: content })]).size > MAX_JSON_BYTES) {
+        throw new Error("This file's text is too long (max ~500,000 characters). Try splitting it into smaller files.");
+      }
+      await api.addText(sid, f.name, content);
+    } else {
+      throw new Error("Only PDF, TXT and MD files are supported");
+    }
+  };
+
+  const handleUpload = (f) => act(async () => {
+    const ext = (String(f.name || "").split(".").pop() || "").toLowerCase();
+    if (f.size <= MAX_DIRECT_UPLOAD_BYTES) {
+      try {
+        await api.uploadFile(sid, f);
+        return;
+      } catch (e) {
+        if (e.status !== 413 || !["pdf", "txt", "md"].includes(ext)) throw e;
+      }
+    }
+    await uploadViaBrowser(f, ext);
+  });
 
   const q = search.trim().toLowerCase();
   const visibleSubs = q
@@ -39,7 +78,8 @@ export default function Materials() {
           <div className="row"><select value={sid} onChange={(e) => setSid(e.target.value)}>{subs.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}</select><input style={{ flex: 1, minWidth: 160 }} placeholder="Title (optional)" value={name} onChange={(e) => setName(e.target.value)} /></div>
           <textarea placeholder="Paste notes. Start a line with # to mark a topic." value={text} onChange={(e) => setText(e.target.value)} />
           <div className="row"><button className="b" disabled={busy || !text.trim()} onClick={() => act(async () => { await api.addText(sid, name, text); setText(""); setName(""); })}>Save notes</button>
-            <label className="mut row" style={{ minWidth: 0, maxWidth: "100%" }}><span>or upload PDF, TXT or MD</span><input type="file" accept=".pdf,.txt,.md" disabled={busy} style={{ minWidth: 0, maxWidth: "100%", flex: "1 1 180px" }} onChange={(e) => { const f = e.target.files[0]; e.target.value = ""; f && act(() => api.uploadFile(sid, f)); }} /></label></div></>}
+            <label className="mut row" style={{ minWidth: 0, maxWidth: "100%" }}><span>or upload PDF, TXT or MD</span><input type="file" accept=".pdf,.txt,.md" disabled={busy} style={{ minWidth: 0, maxWidth: "100%", flex: "1 1 180px" }} onChange={(e) => { const f = e.target.files[0]; e.target.value = ""; f && handleUpload(f); }} /></label></div></>}
+        {note && <p className="mut" role="status">{note}</p>}
         {err && <p className="late" role="alert">{err}</p>}
         <h3>New subject</h3>
         <div className="row"><input placeholder="Subject name" value={ns} onChange={(e) => setNs(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && ns.trim() && !busy) act(async () => { await api.addSubject(ns.trim(), COLORS[subs.length % COLORS.length]); setNs(""); }); }} /><button className="gh" disabled={busy || !ns.trim()} onClick={() => act(async () => { await api.addSubject(ns.trim(), COLORS[subs.length % COLORS.length]); setNs(""); })}>Add subject</button></div>

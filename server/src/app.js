@@ -16,6 +16,7 @@ app.use(helmet({
     styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://accounts.google.com/gsi/style"],
     fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
     imgSrc: ["'self'", "data:", "https:"],
+    workerSrc: ["'self'", "blob:"],
     connectSrc: ["'self'", "https://accounts.google.com/gsi/"],
     frameSrc: ["https://accounts.google.com/gsi/"],
     objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'self'"],

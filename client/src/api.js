@@ -32,7 +32,10 @@ async function call(path, { method = "GET", body, form, timeoutMs } = {}) {
     window.dispatchEvent(new Event("pacely:logout"));
   }
   if (!res.ok) {
-    const err = new Error(data.error || `Request failed (${res.status})`);
+    const fallback = res.status === 413
+      ? "This file is too large for the server to accept directly. Try a smaller file or compress the PDF."
+      : `Request failed (${res.status})`;
+    const err = new Error(data.error || fallback);
     err.status = res.status;
     err.code = data.code;
     err.billing = data.billing;
@@ -131,6 +134,7 @@ export const api = {
   getDoc: (id) => call(`/documents/${id}`),
   uploadFile(subject, file) { const f = new FormData(); f.append("subject", subject); f.append("file", file); return call("/documents/upload", { method: "POST", form: f }); },
   addText: (subject, name, text) => call("/documents/text", { method: "POST", body: { subject, name, text } }),
+  addPages: (subject, name, size, pages) => call("/documents/pages", { method: "POST", body: { subject, name, size, pages } }),
   docSummary: (id) => call(`/documents/${id}/summary`),
   deleteDoc: (id) => call(`/documents/${id}`, { method: "DELETE" }),
   // AI

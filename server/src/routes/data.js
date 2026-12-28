@@ -126,6 +126,24 @@ router.post("/documents/text", wrap(async (req, res) => {
   res.status(201).json(doc);
 }));
 
+// Accepts pre-extracted PDF page texts from the browser so large PDFs bypass serverless upload size limits.
+router.post("/documents/pages", wrap(async (req, res) => {
+  const subject = await ownSubject(req, res); if (!subject) return;
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  if (!Array.isArray(body.pages) || !body.pages.length || body.pages.length > 2000) {
+    return res.status(400).json({ error: "Provide 1 to 2000 pages" });
+  }
+  const pages = body.pages.map((p) => (typeof p === "string" ? p : ""));
+  const totalChars = pages.reduce((n, p) => n + p.length, 0);
+  if (totalChars > 500000) return res.status(413).json({ error: "Extracted text is too long" });
+  const passages = [];
+  pages.forEach((t, i) => passages.push(...chunkText(t, { page: i + 1 })));
+  const name = (typeof body.name === "string" ? body.name.trim() : "").slice(0, 120) || "document.pdf";
+  const size = Math.max(totalChars, Math.min(Number(body.size) || 0, 100 * 1024 * 1024));
+  const doc = await saveDocument({ userId: req.userId, subjectId: subject._id, name, kind: "pdf", size, passages });
+  res.status(201).json(doc);
+}));
+
 router.get("/documents/:id", wrap(async (req, res) => {
   const doc = await Document.findOne({ _id: req.params.id, user: req.userId }).lean();
   if (!doc) return notFound(res);
