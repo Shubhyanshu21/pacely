@@ -134,7 +134,8 @@ export const api = {
   getDoc: (id) => call(`/documents/${id}`),
   uploadFile(subject, file) { const f = new FormData(); f.append("subject", subject); f.append("file", file); return call("/documents/upload", { method: "POST", form: f }); },
   addText: (subject, name, text) => call("/documents/text", { method: "POST", body: { subject, name, text } }),
-  addPages: (subject, name, size, pages) => call("/documents/pages", { method: "POST", body: { subject, name, size, pages } }),
+  addPages: (subject, name, kind, size, pages) => call("/documents/pages", { method: "POST", body: { subject, name, kind, size, pages } }),
+  appendPages: (id, pages) => call(`/documents/${id}/pages`, { method: "POST", body: { pages } }),
   docSummary: (id) => call(`/documents/${id}/summary`),
   deleteDoc: (id) => call(`/documents/${id}`, { method: "DELETE" }),
   // AI

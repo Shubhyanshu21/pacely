@@ -13,8 +13,8 @@ function pdfPageText(items) {
   return out.split("\n").map((l) => l.replace(/[ \t]+/g, " ").trim()).join("\n");
 }
 
-// Extract text per page in the browser so large image-heavy PDFs bypass serverless 4.5 MB request limits.
-export async function extractPdfPages(file) {
+// Extract text per page in the browser so PDFs up to 50 MB bypass serverless 4.5 MB request limits.
+export async function extractPdfPages(file, onProgress) {
   const buf = await file.arrayBuffer();
   const header = new TextDecoder("ascii").decode(buf.slice(0, 5));
   if (header !== "%PDF-") {
@@ -30,9 +30,13 @@ export async function extractPdfPages(file) {
     const doc = await loadingTask.promise;
     const pages = [];
     for (let i = 1; i <= doc.numPages; i++) {
+      if (onProgress && (i === 1 || i % 5 === 0 || i === doc.numPages)) {
+        onProgress(i, doc.numPages);
+      }
       const page = await doc.getPage(i);
       const content = await page.getTextContent();
-      pages.push(pdfPageText(content.items));
+      const text = pdfPageText(content.items);
+      if (text) pages.push({ page: i, text });
     }
     return pages;
   } catch (e) {

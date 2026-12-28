@@ -2,9 +2,45 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { COLORS } from "../util";
 
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_DIRECT_UPLOAD_BYTES = 3.5 * 1024 * 1024;
-const MAX_TEXT_CHARS = 500000;
-const MAX_JSON_BYTES = 900 * 1024;
+const MAX_BATCH_BYTES = 550 * 1024;
+const MAX_ITEM_CHARS = 180000;
+
+// Split oversized single-page or huge TXT/MD blocks cleanly on whitespace/newlines so every JSON batch stays small.
+function splitLargeItems(items) {
+  const out = [];
+  for (const item of items) {
+    if (!item.text || !item.text.trim()) continue;
+    let rest = item.text;
+    while (rest.length > MAX_ITEM_CHARS) {
+      let cut = rest.lastIndexOf("\n", MAX_ITEM_CHARS);
+      if (cut < MAX_ITEM_CHARS * 0.5) cut = rest.lastIndexOf(" ", MAX_ITEM_CHARS);
+      if (cut < MAX_ITEM_CHARS * 0.5) cut = MAX_ITEM_CHARS;
+      out.push({ page: item.page, text: rest.slice(0, cut) });
+      rest = rest.slice(cut);
+    }
+    if (rest.trim()) out.push({ page: item.page, text: rest });
+  }
+  return out;
+}
+
+function makeBatches(items) {
+  const batches = [];
+  let cur = [], curBytes = 32;
+  for (const item of splitLargeItems(items)) {
+    const itemBytes = new Blob([JSON.stringify(item)]).size + 2;
+    if (cur.length && curBytes + itemBytes > MAX_BATCH_BYTES) {
+      batches.push(cur);
+      cur = [];
+      curBytes = 32;
+    }
+    cur.push(item);
+    curBytes += itemBytes;
+  }
+  if (cur.length) batches.push(cur);
+  return batches;
+}
 
 export default function Materials() {
   const [subs, setSubs] = useState([]);
@@ -32,27 +68,39 @@ export default function Materials() {
   const act = async (fn) => { setBusy(true); setErr(""); setNote(""); try { await fn(); await load(); } catch (e) { setErr(e.message); } setNote(""); setBusy(false); };
 
   const uploadViaBrowser = async (f, ext) => {
+    let items;
     if (ext === "pdf") {
-      setNote("Large PDF detected — extracting text in your browser…");
+      setNote("Reading PDF in your browser…");
       const { extractPdfPages } = await import("../pdfExtract");
-      const pages = await extractPdfPages(f);
-      const totalChars = pages.reduce((n, p) => n + p.length, 0);
-      if (totalChars > MAX_TEXT_CHARS || new Blob([JSON.stringify({ pages })]).size > MAX_JSON_BYTES) {
-        throw new Error("Extracted text is too long (max ~500,000 characters). Try splitting the PDF into smaller chapters.");
-      }
-      await api.addPages(sid, f.name, f.size, pages);
+      items = await extractPdfPages(f, (cur, total) => {
+        setNote(`Extracting page ${cur} of ${total}…`);
+      });
     } else if (ext === "txt" || ext === "md") {
+      setNote("Reading text file…");
       const content = await f.text();
-      if (content.length > MAX_TEXT_CHARS || new Blob([JSON.stringify({ text: content })]).size > MAX_JSON_BYTES) {
-        throw new Error("This file's text is too long (max ~500,000 characters). Try splitting it into smaller files.");
-      }
-      await api.addText(sid, f.name, content);
+      items = [{ page: null, text: content }];
     } else {
       throw new Error("Only PDF, TXT and MD files are supported");
+    }
+    const batches = makeBatches(items);
+    if (!batches.length) throw new Error("No readable text found in this file");
+    let created = null;
+    try {
+      for (let i = 0; i < batches.length; i++) {
+        setNote(batches.length > 1 ? `Saving part ${i + 1} of ${batches.length}…` : "Saving notes…");
+        if (!created) created = await api.addPages(sid, f.name, ext, f.size, batches[i]);
+        else created = await api.appendPages(created._id, batches[i]);
+      }
+    } catch (e) {
+      if (created?._id) await api.deleteDoc(created._id).catch(() => {});
+      throw e;
     }
   };
 
   const handleUpload = (f) => act(async () => {
+    if (f.size > MAX_FILE_BYTES) {
+      throw new Error("File is larger than 50 MB.");
+    }
     const ext = (String(f.name || "").split(".").pop() || "").toLowerCase();
     if (f.size <= MAX_DIRECT_UPLOAD_BYTES) {
       try {
@@ -78,7 +126,7 @@ export default function Materials() {
           <div className="row"><select value={sid} onChange={(e) => setSid(e.target.value)}>{subs.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}</select><input style={{ flex: 1, minWidth: 160 }} placeholder="Title (optional)" value={name} onChange={(e) => setName(e.target.value)} /></div>
           <textarea placeholder="Paste notes. Start a line with # to mark a topic." value={text} onChange={(e) => setText(e.target.value)} />
           <div className="row"><button className="b" disabled={busy || !text.trim()} onClick={() => act(async () => { await api.addText(sid, name, text); setText(""); setName(""); })}>Save notes</button>
-            <label className="mut row" style={{ minWidth: 0, maxWidth: "100%" }}><span>or upload PDF, TXT or MD</span><input type="file" accept=".pdf,.txt,.md" disabled={busy} style={{ minWidth: 0, maxWidth: "100%", flex: "1 1 180px" }} onChange={(e) => { const f = e.target.files[0]; e.target.value = ""; f && handleUpload(f); }} /></label></div></>}
+            <label className="mut row" style={{ minWidth: 0, maxWidth: "100%" }}><span>or upload PDF, TXT or MD (up to 50 MB)</span><input type="file" accept=".pdf,.txt,.md" disabled={busy} style={{ minWidth: 0, maxWidth: "100%", flex: "1 1 180px" }} onChange={(e) => { const f = e.target.files[0]; e.target.value = ""; f && handleUpload(f); }} /></label></div></>}
         {note && <p className="mut" role="status">{note}</p>}
         {err && <p className="late" role="alert">{err}</p>}
         <h3>New subject</h3>
@@ -120,7 +168,7 @@ export default function Materials() {
           </div>
         ))}
         {sum && <div className="tier-box" style={{ marginTop: 12 }}><div className="row" style={{ justifyContent: "space-between" }}><b>Summary of {sum.document}</b><button className="gh" style={{ padding: "4px 10px", fontSize: 12 }} onClick={() => setSum(null)}>Close</button></div>{sum.points.map((p) => <div key={p.topic} className="mut" style={{ marginTop: 6 }}>• <b>{p.topic}:</b> {p.sentence}</div>)}</div>}
-        {preview && <div className="tier-box" style={{ marginTop: 12, maxHeight: 280, overflowY: "auto" }}><div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}><b>{preview.name}</b><button className="gh" style={{ padding: "4px 10px", fontSize: 12 }} onClick={() => setPreview(null)}>Close</button></div>{preview.chunks.map((c, idx) => <div key={idx} className="mut" style={{ marginBottom: 10 }}><b>{c.topic}{c.page ? ` (p.${c.page})` : ""}</b><div>{c.text}</div></div>)}</div>}
+        {preview && <div className="tier-box" style={{ marginTop: 12, maxHeight: 280, overflowY: "auto" }}><div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}><b>{preview.name}</b><button className="gh" style={{ padding: "4px 10px", fontSize: 12 }} onClick={() => setPreview(null)}>Close</button></div>{preview.chunks.map((c, idx) => <div key={idx} className="mut" style={{ marginBottom: 10 }}><b>{c.topic}{c.page ? ` (p.${c.page})` : ""}</b><div>{c.text}</div></div>)}{preview.truncated && <p className="mut" style={{ marginTop: 8 }}>Showing the first {preview.chunks.length} of {preview.chunkCount} passages. Ask Pacely searches the full document.</p>}</div>}
       </div>
     </div>
   );

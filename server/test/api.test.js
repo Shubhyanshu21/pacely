@@ -47,6 +47,7 @@ test("missing JSON bodies, NoSQL operators, and invalid dates/times return 400 (
   assert.strictEqual((await fetch(base + "/api/documents/text", { method: "POST", headers: auth })).status, 400);
   assert.strictEqual((await fetch(base + "/api/documents/pages", { method: "POST", headers: auth })).status, 400);
   assert.strictEqual((await fetch(base + "/api/documents/pages", { method: "POST", headers: jsonAuth, body: JSON.stringify({ subject: { $ne: null }, pages: ["x"] }) })).status, 400);
+  assert.strictEqual((await fetch(base + "/api/documents/not-an-id/pages", { method: "POST", headers: jsonAuth, body: JSON.stringify({ pages: [{ page: 1, text: "x" }] }) })).status, 400);
   assert.strictEqual((await fetch(base + "/api/sessions", { method: "POST", headers: auth })).status, 400);
   assert.strictEqual((await fetch(base + "/api/documents/text", { method: "POST", headers: jsonAuth, body: JSON.stringify({ subject: { $ne: null }, text: "x" }) })).status, 400);
   assert.strictEqual((await fetch(base + "/api/documents?subject=not-an-id", { headers: auth })).status, 400);

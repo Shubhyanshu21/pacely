@@ -8,7 +8,7 @@ const { weakTopics } = require("../utils/plan");
 
 // Login is required for these resources only, so unknown /api paths still return a plain 404.
 router.use(["/subjects", "/documents", "/events", "/sessions", "/stats", "/quizzes"], requireAuth);
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024 } });
 const notFound = (res) => res.status(404).json({ error: "Not found" });
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o && k in o).map((k) => [k, o[k]]));
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -126,29 +126,68 @@ router.post("/documents/text", wrap(async (req, res) => {
   res.status(201).json(doc);
 }));
 
-// Accepts pre-extracted PDF page texts from the browser so large PDFs bypass serverless upload size limits.
+// Accepts pre-extracted PDF/TXT/MD page texts from the browser so files up to 50 MB bypass serverless upload limits.
+function parsePageItems(raw) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 2000) return { error: "Provide 1 to 2000 pages" };
+  const items = [];
+  let totalChars = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (typeof entry === "string") {
+      items.push({ page: null, text: entry });
+      totalChars += entry.length;
+    } else if (entry && typeof entry === "object" && typeof entry.text === "string") {
+      const p = Number.isInteger(entry.page) && entry.page > 0 ? entry.page : null;
+      items.push({ page: p, text: entry.text });
+      totalChars += entry.text.length;
+    } else {
+      return { error: "Invalid page entry" };
+    }
+  }
+  if (totalChars > 900000) return { error: "Batch text is too long; split into smaller requests" };
+  return { items, totalChars };
+}
+
 router.post("/documents/pages", wrap(async (req, res) => {
   const subject = await ownSubject(req, res); if (!subject) return;
   const body = req.body && typeof req.body === "object" ? req.body : {};
-  if (!Array.isArray(body.pages) || !body.pages.length || body.pages.length > 2000) {
-    return res.status(400).json({ error: "Provide 1 to 2000 pages" });
-  }
-  const pages = body.pages.map((p) => (typeof p === "string" ? p : ""));
-  const totalChars = pages.reduce((n, p) => n + p.length, 0);
-  if (totalChars > 500000) return res.status(413).json({ error: "Extracted text is too long" });
+  const parsed = parsePageItems(body.pages);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
   const passages = [];
-  pages.forEach((t, i) => passages.push(...chunkText(t, { page: i + 1 })));
+  parsed.items.forEach(({ page, text }, i) => {
+    if (text.trim()) passages.push(...chunkText(text, page ? { page } : (typeof body.pages[i] === "string" ? { page: i + 1 } : {})));
+  });
+  const kind = ["pdf", "txt", "md", "text"].includes(body.kind) ? body.kind : "pdf";
   const name = (typeof body.name === "string" ? body.name.trim() : "").slice(0, 120) || "document.pdf";
-  const size = Math.max(totalChars, Math.min(Number(body.size) || 0, 100 * 1024 * 1024));
-  const doc = await saveDocument({ userId: req.userId, subjectId: subject._id, name, kind: "pdf", size, passages });
+  const size = Math.max(parsed.totalChars, Math.min(Number(body.size) || 0, 100 * 1024 * 1024));
+  const doc = await saveDocument({ userId: req.userId, subjectId: subject._id, name, kind, size, passages });
   res.status(201).json(doc);
+}));
+
+router.post("/documents/:id/pages", wrap(async (req, res) => {
+  if (!isId(req.params.id)) return res.status(400).json({ error: "Invalid document" });
+  const doc = await Document.findOne({ _id: req.params.id, user: req.userId });
+  if (!doc) return notFound(res);
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const parsed = parsePageItems(body.pages);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const passages = [];
+  parsed.items.forEach(({ page, text }) => {
+    if (text.trim()) passages.push(...chunkText(text, page ? { page } : {}));
+  });
+  if (passages.length) {
+    await Chunk.insertMany(passages.map((p) => ({ ...p, user: req.userId, subject: doc.subject, document: doc._id, docName: doc.name })));
+    doc.chunkCount = (doc.chunkCount || 0) + passages.length;
+    await doc.save();
+  }
+  res.json(doc);
 }));
 
 router.get("/documents/:id", wrap(async (req, res) => {
   const doc = await Document.findOne({ _id: req.params.id, user: req.userId }).lean();
   if (!doc) return notFound(res);
-  const chunks = await Chunk.find({ document: doc._id, user: req.userId }).sort("page _id").lean();
-  res.json({ ...doc, chunks: chunks.map((c) => ({ topic: c.topic, page: c.page, text: c.text })) });
+  const chunks = await Chunk.find({ document: doc._id, user: req.userId }).sort("page _id").limit(200).lean();
+  res.json({ ...doc, truncated: (doc.chunkCount || 0) > chunks.length, chunks: chunks.map((c) => ({ topic: c.topic, page: c.page, text: c.text })) });
 }));
 
 router.get("/documents/:id/summary", wrap(async (req, res) => {

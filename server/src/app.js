@@ -52,7 +52,7 @@ app.use((err, req, res, next) => {
   if (err.code === 11000) return res.status(409).json({ error: "A record with that value already exists" });
   if (err.name === "ValidationError") return res.status(400).json({ error: err.message });
   if (err.name === "CastError") return res.status(400).json({ error: "Invalid id" });
-  if (err.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "File is larger than 10 MB" });
+  if (err.code === "LIMIT_FILE_SIZE") return res.status(413).json({ error: "File is larger than 50 MB" });
   if (err.status) return res.status(err.status).json({ error: err.message });
   console.error(err);
   res.status(500).json({ error: "Something went wrong" });
