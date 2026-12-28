@@ -19,12 +19,38 @@ export default function Auth({ mode, setMode, onAuth }) {
   const [busy, setBusy] = useState(false);
   const [googleId, setGoogleId] = useState(BUILD_GOOGLE_ID);
   const [googleReady, setGoogleReady] = useState(false);
+  const [isDark, setIsDark] = useState(() => {
+    const t = document.documentElement.dataset.theme;
+    if (t === "dark") return true;
+    if (t === "light") return false;
+    return Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+  });
   const gref = useRef(null);
+  const initedFor = useRef("");
   const onAuthRef = useRef(onAuth);
   onAuthRef.current = onAuth;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
-  // Fetch runtime GOOGLE_CLIENT_ID from the API so Docker/Render work without rebuilding the client.
+  // Track light/dark mode so Google's button switches between filled_black and outline cleanly.
+  useEffect(() => {
+    const read = () => {
+      const t = document.documentElement.dataset.theme;
+      if (t === "dark") return true;
+      if (t === "light") return false;
+      return Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    };
+    const update = () => setIsDark(read());
+    const obs = new MutationObserver(update);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    mq?.addEventListener?.("change", update);
+    return () => {
+      obs.disconnect();
+      mq?.removeEventListener?.("change", update);
+    };
+  }, []);
+
+  // Fetch runtime GOOGLE_CLIENT_ID from the API so Docker/Render/Vercel work without rebuilding the client.
   useEffect(() => {
     let active = true;
     api.authConfig()
@@ -35,44 +61,50 @@ export default function Auth({ mode, setMode, onAuth }) {
 
   useEffect(() => {
     if (!googleId) return;
-    const init = () => {
+    const render = () => {
       if (!window.google?.accounts?.id || !gref.current) return;
+      // Only call initialize() once per client_id so Google keeps click handlers intact.
+      if (initedFor.current !== googleId) {
+        window.google.accounts.id.initialize({
+          client_id: googleId,
+          ux_mode: "popup",
+          callback: async ({ credential }) => {
+            setErr("");
+            setBusy(true);
+            try { onAuthRef.current(await api.google(credential)); }
+            catch (e) { setErr(e.message); }
+            finally { setBusy(false); }
+          },
+        });
+        initedFor.current = googleId;
+      }
       gref.current.innerHTML = "";
-      window.google.accounts.id.initialize({
-        client_id: googleId,
-        callback: async ({ credential }) => {
-          setErr("");
-          setBusy(true);
-          try { onAuthRef.current(await api.google(credential)); }
-          catch (e) { setErr(e.message); }
-          finally { setBusy(false); }
-        },
-      });
       window.google.accounts.id.renderButton(gref.current, {
-        theme: "outline",
+        theme: isDark ? "filled_black" : "outline",
         size: "large",
         shape: "pill",
         text: "continue_with",
+        logo_alignment: "center",
         width: 320,
       });
       setGoogleReady(true);
     };
     if (window.google?.accounts?.id) {
-      init();
+      render();
       return;
     }
     const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
     if (existing) {
-      existing.addEventListener("load", init);
-      return () => existing.removeEventListener("load", init);
+      existing.addEventListener("load", render);
+      return () => existing.removeEventListener("load", render);
     }
     const s = document.createElement("script");
     s.src = "https://accounts.google.com/gsi/client";
     s.async = true;
-    s.onload = init;
+    s.onload = render;
     s.onerror = () => setErr("Could not load Google sign-in. Please check your connection or blocker.");
     document.head.appendChild(s);
-  }, [googleId, mode]);
+  }, [googleId, mode, isDark]);
 
   async function submit() {
     if (busy) return;
