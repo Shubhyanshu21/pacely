@@ -101,7 +101,10 @@ export default function Auth({ mode, setMode, onAuth }) {
       <button className="b" style={{ width: "100%" }} disabled={busy} onClick={submit}>{busy ? "Please wait…" : up ? "Create account" : "Sign in"}</button>
       <div className="or">or</div>
       {googleId ? (
-        <div id="gbtn" ref={gref} aria-label="Continue with Google">{!googleReady && <span className="mut">Loading Google sign-in…</span>}</div>
+        <>
+          {!googleReady && <div className="mut ctr" style={{ marginBottom: 8 }}>Loading Google sign-in…</div>}
+          <div id="gbtn" ref={gref} aria-label="Continue with Google" />
+        </>
       ) : (
         <button
           type="button"
